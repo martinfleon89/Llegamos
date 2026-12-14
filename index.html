@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>¿Llegamos? · Tomasito Washington</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--rojo:#c0392b;--ink:#22262b;--muted:#646b73;--line:#e2e0dc;--bg:#f6f5f3;--ok:#23703a;--ok-s:#e2f2e6;--bad:#b0281b;--bad-s:#fde6e3;--warn:#9a6200;--warn-s:#fff2d6}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:720px;margin:0 auto;padding:14px;display:grid;gap:12px}
+h1{margin:0;font-size:1.4rem}
+.sub{margin:2px 0 0;color:var(--muted);font-size:.9rem}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;font:inherit;font-size:17px;padding:12px;border:1px solid var(--line);border-radius:10px}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:12px 16px;background:var(--rojo);color:#fff;cursor:pointer}
+button.sec{background:#fff;color:var(--ink);border:1px solid var(--line);width:100%}
+#res{border-radius:12px;padding:14px;display:none;gap:6px}
+#res.ok{display:grid;background:var(--ok-s);color:var(--ok)}
+#res.no{display:grid;background:var(--bad-s);color:var(--bad)}
+#res.warn{display:grid;background:var(--warn-s);color:var(--warn)}
+#res b{font-size:1.5rem}
+#res small{color:var(--ink);opacity:.8}
+#opc{display:grid;gap:6px}
+#opc button{background:#fff;color:var(--ink);border:1px solid var(--line);text-align:left;font-weight:500}
+#map{height:55vh;min-height:320px;border-radius:12px;border:1px solid var(--line)}
+.nota{font-size:.8rem;color:var(--muted);margin:0}
+.nota a{color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>¿Llegamos?</h1>
+    <p class="sub">Zona de envío · Tomasito Washington</p>
+  </header>
+  <form id="f">
+    <input id="dir" placeholder="Ej: Brown 1250 o Alem y Brown" autocomplete="off" enterkeyhint="search" required>
+    <button>Buscar</button>
+  </form>
+  <div id="res" role="status"></div>
+  <div id="opc"></div>
+  <button class="sec" id="copiar" hidden>Copiar respuesta para WhatsApp</button>
+  <div id="map"></div>
+  <p class="nota">También podés tocar el mapa para marcar un punto. Si la dirección está cerca del borde verde, confirmala con el cliente.<br>Direcciones: <a href="https://www.argentina.gob.ar/georef" target="_blank" rel="noopener">Servicio Georef – argentina.gob.ar/georef</a></p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+/* ======= CONFIGURACIÓN ======= */
+const LINK_TIENDA = "https://menu.fu.do/pizzer%C3%ADatomasito";
+const LOCAL = "Washington 486";
+/* Zona exportada de Google My Maps (lat, lng) */
+const ZONA = [[-38.698773,-62.2663485],[-38.7013663,-62.2715479],[-38.703504,-62.2699302],[-38.7183922,-62.2890185],[-38.7413495,-62.2592788],[-38.737961,-62.254979],[-38.7465845,-62.2431344],[-38.7440978,-62.2398642],[-38.7457467,-62.2376815],[-38.743579,-62.2350793],[-38.747737,-62.2276779],[-38.7358436,-62.2129261],[-38.7308105,-62.2150789],[-38.7253302,-62.2222466],[-38.7218448,-62.2265771],[-38.7198047,-62.2240281],[-38.7182031,-62.2259177],[-38.7140755,-62.2217481],[-38.7154793,-62.2239652],[-38.7122626,-62.2272286],[-38.7138152,-62.2310949],[-38.7126209,-62.2370116],[-38.7111408,-62.2399754],[-38.7035721,-62.2506254],[-38.7061273,-62.2532973],[-38.7087666,-62.257171],[-38.7070409,-62.2580349],[-38.705707,-62.2611695],[-38.7041241,-62.262188],[-38.7030369,-62.2638501],[-38.6988736,-62.2664142],[-38.698773,-62.2663485]];
+/* ============================== */
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let ultimo = null, marcador = null;
+
+function dentro(lat, lng) {
+  let c = false;
+  for (let i = 0, j = ZONA.length - 1; i < ZONA.length; j = i++) {
+    const [yi, xi] = ZONA[i], [yj, xj] = ZONA[j];
+    if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+const map = L.map("map");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "&copy; OpenStreetMap"}).addTo(map);
+const zona = L.polygon(ZONA, {color: "#23703a", weight: 2, fillOpacity: .15}).addTo(map);
+map.fitBounds(zona.getBounds());
+map.on("click", e => evaluar(e.latlng.lat, e.latlng.lng, "Punto marcado en el mapa", false));
+
+function mostrar(clase, html) { const r = $("#res"); r.className = clase; r.innerHTML = html; }
+
+function evaluar(lat, lng, texto, aprox) {
+  const ok = dentro(lat, lng);
+  if (marcador) marcador.remove();
+  marcador = L.marker([lat, lng]).addTo(map);
+  map.setView([lat, lng], Math.max(map.getZoom(), 15));
+  ultimo = ok;
+  const extra = aprox ? "<small>Ubicación aproximada: confirmá la dirección con el cliente.</small>" : "";
+  if (ok) mostrar(aprox ? "warn" : "ok", `<b>Sí, llegamos</b><span>${esc(texto)}</span>${extra}`);
+  else mostrar("no", `<b>No llegamos</b><span>${esc(texto)}</span><small>Puede retirar en el local.</small>${extra}`);
+  $("#copiar").hidden = false;
+}
+
+function usar(d) {
+  $("#opc").innerHTML = "";
+  const u = d.ubicacion || {};
+  const nombre = d.nomenclatura || (d.calle && d.calle.nombre) || "";
+  if (u.lat == null || u.lon == null) {
+    mostrar("warn", `<b>No pude ubicar esa altura</b><span>${esc(nombre)}</span><small>Probá con dos calles que se crucen (ej: Alem y Brown) o tocá el mapa.</small>`);
+    $("#copiar").hidden = true; return;
+  }
+  evaluar(u.lat, u.lon, nombre.replace(/, Bah[ií]a Blanca.*$/i, ""), false);
+}
+
+$("#f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("#dir").value.trim(); if (!q) return;
+  mostrar("warn", "<span>Buscando…</span>"); $("#opc").innerHTML = ""; $("#copiar").hidden = true;
+  const url = "https://apis.datos.gob.ar/georef/api/v2.0/direcciones?" + new URLSearchParams({
+    direccion: q, provincia: "Buenos Aires", departamento: "Bahía Blanca", max: "5"
+  });
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    const ds = (j.direcciones || []);
+    if (!ds.length) { mostrar("warn", "<b>No encontré esa dirección</b><small>Revisá cómo está escrita, probá con dos calles que se crucen o tocá el mapa.</small>"); return; }
+    if (ds.length === 1) { usar(ds[0]); return; }
+    mostrar("warn", "<b>¿Cuál de estas?</b>");
+    ds.forEach(d => {
+      const b = document.createElement("button");
+      b.textContent = d.nomenclatura || (d.calle && d.calle.nombre) || "Opción";
+      b.addEventListener("click", () => usar(d));
+      $("#opc").appendChild(b);
+    });
+  } catch (err) {
+    mostrar("warn", "<b>No pude consultar el servicio de direcciones</b><small>Revisá la conexión o tocá el mapa para marcar el punto.</small>");
+  }
+});
+
+$("#copiar").addEventListener("click", async () => {
+  if (ultimo === null) return;
+  const t = ultimo
+    ? `¡Sí, llegamos! 🍕 Podés hacer tu pedido acá: ${LINK_TIENDA}`
+    : `Uy, a esa dirección no llegamos con el envío 😕 Pero podés pedir para retirar en ${LOCAL}: ${LINK_TIENDA}`;
+  try { await navigator.clipboard.writeText(t); $("#copiar").textContent = "¡Copiado!"; }
+  catch (err) { prompt("Copiá este texto:", t); }
+  setTimeout(() => $("#copiar").textContent = "Copiar respuesta para WhatsApp", 1500);
+});
+}
+</script>
+</body>
+</html>
