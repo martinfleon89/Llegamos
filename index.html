@@ -43,7 +43,7 @@ button.sec{background:#fff;color:var(--ink);border:1px solid var(--line);width:1
   <div id="opc"></div>
   <button class="sec" id="copiar" hidden>Copiar respuesta para WhatsApp</button>
   <div id="map"></div>
-  <p class="nota">También podés tocar el mapa para marcar un punto. Si la dirección está cerca del borde verde, confirmala con el cliente.<br>Direcciones: <a href="https://www.argentina.gob.ar/georef" target="_blank" rel="noopener">Servicio Georef – argentina.gob.ar/georef</a></p>
+  <p class="nota">También podés tocar el mapa para marcar un punto. Si la dirección está cerca del borde verde, confirmala con el cliente.<br>Direcciones: <a href="https://www.argentina.gob.ar/georef" target="_blank" rel="noopener">Servicio Georef – argentina.gob.ar/georef</a> · Recorridos: OSRM / OpenStreetMap</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -57,7 +57,7 @@ const ZONA = [[-38.698773,-62.2663485],[-38.7013663,-62.2715479],[-38.703504,-62
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let ultimo = null, marcador = null;
+let ultimo = null, marcador = null, ruta = null, origen = null, pedido = 0;
 
 function dentro(lat, lng) {
   let c = false;
@@ -74,18 +74,57 @@ const zona = L.polygon(ZONA, {color: "#23703a", weight: 2, fillOpacity: .15}).ad
 map.fitBounds(zona.getBounds());
 map.on("click", e => evaluar(e.latlng.lat, e.latlng.lng, "Punto marcado en el mapa", false));
 
+/* Ubicación de la pizzería: se busca una vez en Georef */
+const iconoLocal = L.divIcon({className: "", html: '<div style="background:#c0392b;color:#fff;font-weight:700;border-radius:999px;padding:3px 8px;font-size:12px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)">🍕 Tomasito</div>', iconAnchor: [40, 12]});
+fetch("https://apis.datos.gob.ar/georef/api/v2.0/direcciones?" + new URLSearchParams({direccion: LOCAL, provincia: "Buenos Aires", departamento: "Bahía Blanca", max: "1"}))
+  .then(r => r.json()).then(j => {
+    const u = j.direcciones && j.direcciones[0] && j.direcciones[0].ubicacion;
+    if (u && u.lat != null) { origen = [u.lat, u.lon]; L.marker(origen, {icon: iconoLocal}).addTo(map); }
+  }).catch(() => {});
+
+function kmLinea(a, b) {
+  const R = 6371, r = x => x * Math.PI / 180;
+  const dLat = r(b[0] - a[0]), dLon = r(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const fmt = n => n.toLocaleString("es-AR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+
+async function distancia(lat, lng) {
+  const el = $("#dist");
+  if (ruta) { ruta.remove(); ruta = null; }
+  if (!origen) { el.textContent = "No pude ubicar la pizzería para calcular la distancia."; return; }
+  const n = ++pedido;
+  el.textContent = `En línea recta: ${fmt(kmLinea(origen, [lat, lng]))} km · calculando en auto…`;
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${origen[1]},${origen[0]};${lng},${lat}?overview=full&geometries=geojson`;
+    const r = await fetch(url); const j = await r.json();
+    if (n !== pedido) return;
+    const rt = j.routes && j.routes[0];
+    if (!rt) throw new Error("sin ruta");
+    ruta = L.geoJSON(rt.geometry, {style: {color: "#c0392b", weight: 4, opacity: .8}}).addTo(map);
+    map.fitBounds(ruta.getBounds().extend(origen), {padding: [30, 30]});
+    el.innerHTML = `🚗 <b>${fmt(rt.distance / 1000)} km</b> en auto · unos ${Math.max(1, Math.round(rt.duration / 60))} min`;
+  } catch (err) {
+    if (n !== pedido) return;
+    el.textContent = `En línea recta: ${fmt(kmLinea(origen, [lat, lng]))} km (no pude calcular el recorrido en auto).`;
+  }
+}
+
 function mostrar(clase, html) { const r = $("#res"); r.className = clase; r.innerHTML = html; }
 
 function evaluar(lat, lng, texto, aprox) {
   const ok = dentro(lat, lng);
   if (marcador) marcador.remove();
   marcador = L.marker([lat, lng]).addTo(map);
-  map.setView([lat, lng], Math.max(map.getZoom(), 15));
+  map.setView([lat, lng], Math.max(map.getZoom(), 14));
   ultimo = ok;
   const extra = aprox ? "<small>Ubicación aproximada: confirmá la dirección con el cliente.</small>" : "";
   if (ok) mostrar(aprox ? "warn" : "ok", `<b>Sí, llegamos</b><span>${esc(texto)}</span>${extra}`);
   else mostrar("no", `<b>No llegamos</b><span>${esc(texto)}</span><small>Puede retirar en el local.</small>${extra}`);
   $("#copiar").hidden = false;
+  $("#res").insertAdjacentHTML("beforeend", '<span id="dist" style="color:var(--ink)"></span>');
+  distancia(lat, lng);
 }
 
 function usar(d) {
